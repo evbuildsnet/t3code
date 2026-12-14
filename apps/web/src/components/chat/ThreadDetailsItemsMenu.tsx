@@ -6,9 +6,7 @@ import {
 } from "../../hooks/useSettings";
 import { MenuCheckboxItem, MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator } from "../ui/menu";
 import {
-  isDefaultThreadDetailsOrder,
-  isDefaultThreadDetailsVisibility,
-  resolveThreadDetailsOrder,
+  isDefaultThreadDetails,
   resolveThreadDetailsVisibility,
   RESET_THREAD_DETAILS_ITEMS,
   setThreadDetailsItem,
@@ -18,10 +16,18 @@ import {
 /** Menu body that shows and hides thread details items. The card's context menu and Settings share it. */
 export function ThreadDetailsItemsMenuItems() {
   const visibility = useClientSettings(resolveThreadDetailsVisibility);
-  const order = useClientSettings(resolveThreadDetailsOrder);
+  const isDefault = useClientSettings(isDefaultThreadDetails);
+  const openByDefault = useClientSettings((settings) => settings.threadDetailsOpenByDefault);
   const m = useMessages();
   return (
     <>
+      <MenuCheckboxItem
+        checked={openByDefault}
+        onCheckedChange={(checked) => updateClientSettings({ threadDetailsOpenByDefault: checked })}
+      >
+        <T>Open in new threads</T>
+      </MenuCheckboxItem>
+      <MenuSeparator />
       <MenuGroup>
         <MenuGroupLabel>
           <T>Show in thread details</T>
@@ -42,9 +48,7 @@ export function ThreadDetailsItemsMenuItems() {
       </MenuGroup>
       <MenuSeparator />
       <MenuItem
-        disabled={
-          isDefaultThreadDetailsVisibility(visibility) && isDefaultThreadDetailsOrder(order)
-        }
+        disabled={isDefault}
         onClick={() => updateClientSettings(RESET_THREAD_DETAILS_ITEMS)}
       >
         <T>Reset to default</T>

@@ -296,17 +296,18 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const toggleThreadPanel = () => {
     if (!activeThreadRef) return;
     const store = useRightPanelStore.getState();
+    const open = selectThreadPanelOpen(
+      store.threadPanelVisibilityByThreadKey,
+      activeThreadRef,
+      threadPanelPresentation,
+      getClientSettings().threadDetailsOpenByDefault,
+    );
     if (threadPanelPresentation === "inline") {
-      const open = selectThreadPanelOpen(
-        store.threadPanelVisibilityByThreadKey,
-        activeThreadRef,
-        "inline",
-      );
       if (!open) requestWorkspaceFocus({ area: "details" }, view.document);
       else if (view.document.activeElement?.closest('[data-workspace-area="details"]'))
         requestWorkspaceContentFocus(view.document);
     }
-    store.toggleThreadPanel(activeThreadRef, threadPanelPresentation);
+    store.setThreadPanelOpen(activeThreadRef, threadPanelPresentation, !open);
   };
   const toggleThreadPanelStable = useStableCallback(toggleThreadPanel);
   const toggleRightPanelMaximized = () => {

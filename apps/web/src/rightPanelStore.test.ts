@@ -343,6 +343,26 @@ describe("rightPanelStore", () => {
     expect(activePanel()).toBeNull();
   });
 
+  it("follows the thread details default until a thread has its own saved choice", async () => {
+    const inlineOpen = (ref: typeof refA, defaultOpen: boolean) =>
+      selectThreadPanelOpen(
+        useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
+        ref,
+        "inline",
+        defaultOpen,
+      );
+
+    expect(inlineOpen(refA, false)).toBe(false);
+    expect(inlineOpen(refA, true)).toBe(true);
+    const store = useRightPanelStore.getState();
+    store.setThreadPanelOpen(refA, "inline", true);
+    store.setThreadPanelOpen(refB, "inline", false);
+    await reloadRightPanelStore();
+
+    expect(inlineOpen(refA, false)).toBe(true);
+    expect(inlineOpen(refB, true)).toBe(false);
+  });
+
   it("closes an open thread details popover when opening a thread tab while the panel is open", () => {
     const store = useRightPanelStore.getState();
     const popoverOpen = () =>
@@ -350,6 +370,7 @@ describe("rightPanelStore", () => {
         useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
         refA,
         "popover",
+        true,
       );
     store.open(refA, "subagents");
     store.setThreadPanelOpen(refA, "popover", true);

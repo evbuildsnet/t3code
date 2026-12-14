@@ -1,4 +1,4 @@
-import type { ClientSettings } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts";
 import { arrayMove } from "@dnd-kit/sortable";
 import { msg } from "gt-react";
 
@@ -84,7 +84,7 @@ export function setThreadDetailsItem(
     : next;
 }
 
-export function isDefaultThreadDetailsVisibility(visibility: ThreadDetailsVisibility) {
+function isDefaultThreadDetailsVisibility(visibility: ThreadDetailsVisibility) {
   return THREAD_DETAILS_ITEMS.every((item) => visibility[item.id] === item.defaultVisible);
 }
 
@@ -148,13 +148,22 @@ export function moveThreadDetailsBlock(
   return isDefaultThreadDetailsOrder(next) ? [] : next;
 }
 
-export function isDefaultThreadDetailsOrder(order: ReadonlyArray<ThreadDetailsBlockId>) {
+function isDefaultThreadDetailsOrder(order: ReadonlyArray<ThreadDetailsBlockId>) {
   return order.join() === DEFAULT_BLOCK_ORDER.join();
 }
 
 /** Also clears the retired Labs flag, so Usage and Context return to off. */
 export const RESET_THREAD_DETAILS_ITEMS = {
+  threadDetailsOpenByDefault: DEFAULT_CLIENT_SETTINGS.threadDetailsOpenByDefault,
   threadDetailsItems: {},
   threadDetailsOrder: [],
   threadDetailsUsageEnabled: false,
 } satisfies Partial<ClientSettings>;
+
+export function isDefaultThreadDetails(settings: ClientSettings) {
+  return (
+    settings.threadDetailsOpenByDefault === DEFAULT_CLIENT_SETTINGS.threadDetailsOpenByDefault &&
+    isDefaultThreadDetailsVisibility(resolveThreadDetailsVisibility(settings)) &&
+    isDefaultThreadDetailsOrder(resolveThreadDetailsOrder(settings))
+  );
+}

@@ -7,7 +7,7 @@ import {
   selectCanvasMeasurements,
   type ChatCanvasStore,
 } from "./canvasStore";
-import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
+import { useThreadPanelOpen } from "./useThreadPanelOpen";
 import { observeResize } from "../../lib/observeResize";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
@@ -150,11 +150,7 @@ export function ChatCanvas({
       stopObserving();
     };
   }, [store, composerOverlayElement, timelineElement, detailsCardTopInset, rightPanelOpen]);
-  const detailsCardInlineOpen = useRightPanelStore((state) =>
-    threadRef === null
-      ? false
-      : selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
-  );
+  const detailsCardInlineOpen = useThreadPanelOpen(threadRef, "inline");
   const model = resolveChatCanvasModel({
     measurements,
     detailsCardMeasurement,
