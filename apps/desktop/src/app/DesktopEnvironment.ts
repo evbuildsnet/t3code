@@ -96,6 +96,7 @@ function resolveDesktopAppStageLabel(input: {
     return "Dev";
   }
 
+  if (input.appVersion.includes("-fork.")) return "Fork";
   return isNightlyDesktopVersion(input.appVersion) ? "Nightly" : "Beta";
 }
 
@@ -162,6 +163,9 @@ const make = Effect.fn("desktop.environment.make")(function* (
     joinPath: path.join,
     t3Home: config.t3Home,
   });
+  // A fork launched with an alternate T3 home must not lock the daily app’s Chromium profile.
+  const isolatedFork =
+    input.appVersion.includes("-fork.") && baseDir !== path.join(homeDirectory, ".t3");
   const rootDir = path.resolve(input.dirname, "../../..");
   const appRoot = input.isPackaged ? input.appPath : rootDir;
   const serverRoot =
@@ -196,7 +200,9 @@ const make = Effect.fn("desktop.environment.make")(function* (
     appPath: input.appPath,
     resourcesPath,
     homeDirectory,
-    appDataDirectory,
+    appDataDirectory: isolatedFork
+      ? path.join(appDataDirectory, "T3 Code (Fork)")
+      : appDataDirectory,
     baseDir,
     stateDir,
     desktopSettingsPath: path.join(stateDir, "desktop-settings.json"),

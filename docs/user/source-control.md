@@ -26,6 +26,14 @@ Install Git and authenticate on the machine running your T3 Code server (for rem
 
 > Note: With several `gt` servers and no `fj` login, `owner/repo` and newly published repositories go to `gt`'s default server (`gt config set default_host https://your-server`). With several `gt` accounts on one server, pick one with `gt auth switch <user> --host https://your-server`. If an SSH remote uses a different host name than the server's web address, run `gt config set ssh_host <ssh-host> --host https://your-server`.
 
+## Use different GitHub accounts for work and personal projects
+
+Sign in to each account with `gh auth login` on the host and rescan in **Settings → Source control & issues**. Expand **GitHub** and reveal the accounts. Enter an owner such as `acme` or a repository such as `acme/docs`, then select a login to save the rule. Choose **Remove** in that row to clear it.
+
+Repository rules take priority over owner rules, followed by the host account and the active CLI login. If an owner or repository login disappears, sign in again or update the rule. A saved token or server environment token can override your login selection. Configure rules from the fork’s desktop or web settings. Older clients can show a single viewer for a host.
+
+Supported agents receive the selected CLI login for the session’s repository. Restart the session after changing a rule. The login applies to commands throughout that session, including commands that target a different repository. Git transport still uses your existing SSH keys or Git credential helper.
+
 ## Start, clone, or publish a project
 
 - **New project**: Run **New project** from the command palette (`Cmd/Ctrl+K`) or **Add Project** to initialize a new Git repo in `~/.t3/projects/<slug>` with a README, icon, and first commit (optionally creating a private GitHub repo).

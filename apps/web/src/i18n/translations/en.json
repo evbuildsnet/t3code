@@ -23186,5 +23186,8 @@
   "1b8cfc667adcf52e": "Reset open threads at your last message to default",
   "e49e4b1059a2797c": "scroll position anchor jump bottom end last message reply start reading",
   "f2e105ed82b1ed6f": "Loading skipped items…",
-  "6b499328e2821246": "Load skipped items"
+  "6b499328e2821246": "Load skipped items",
+  "4904d0e922653074": "Owner or owner/repository",
+  "8a645fb459d0cd3c": "A token overrides these account rules.",
+  "ca563f063640f3d7": "A repository account takes priority over its owner’s account."
 }

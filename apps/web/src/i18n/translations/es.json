@@ -23490,5 +23490,8 @@
   "1b8cfc667adcf52e": "Restablecer abrir los hilos en tu último mensaje",
   "e49e4b1059a2797c": "desplazamiento posición anclar saltar abajo final último mensaje respuesta inicio leer",
   "f2e105ed82b1ed6f": "Cargando elementos omitidos…",
-  "6b499328e2821246": "Cargar elementos omitidos"
+  "6b499328e2821246": "Cargar elementos omitidos",
+  "4904d0e922653074": "Propietario o propietario/repositorio",
+  "8a645fb459d0cd3c": "Un token tiene prioridad sobre estas reglas de cuenta.",
+  "ca563f063640f3d7": "La cuenta del repositorio tiene prioridad sobre la de su propietario."
 }

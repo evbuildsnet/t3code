@@ -1926,6 +1926,11 @@ function codexThreadRuntimeParams(input: {
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
     config: {
       ...CODEX_THREAD_CONFIG,
+      ...Object.fromEntries(
+        Object.entries(ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy)).map(
+          ([name, value]) => [`shell_environment_policy.set.${name}`, value],
+        ),
+      ),
       ...(input.backgroundCompaction ? CODEX_BACKGROUND_COMPACTION_CONFIG : {}),
       ...(input.reasoningEffort === undefined
         ? {}

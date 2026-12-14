@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { Input } from "../ui/input";
 import type { EnvironmentId, SourceControlProviderAuth } from "@t3tools/contracts";
 import { EyeIcon, EyeOffIcon } from "lucide-react";
 import { useState } from "react";
@@ -9,7 +11,12 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
-import { groupHostAccounts, nextHostAccountChoices } from "./SourceControlAccountSettings.logic";
+import {
+  groupHostAccounts,
+  nextHostAccountChoices,
+  nextGitHubRules,
+  type HostAccountGroup,
+} from "./SourceControlAccountSettings.logic";
 import {
   readHostCredentialSettings,
   type SourceControlDefinition,
@@ -70,7 +77,7 @@ export function SourceControlAccountSettings({
   readonly onSaved: () => void;
 }) {
   const gt = useGT();
-  const { hosts } = useEnvironmentSettings(environmentId, (settings) =>
+  const { hosts, tokens } = useEnvironmentSettings(environmentId, (settings) =>
     readHostCredentialSettings(settings, definition.kind),
   );
   const { label } = definition;
@@ -78,14 +85,13 @@ export function SourceControlAccountSettings({
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: `save ${label} account settings`,
   });
+  const canSave = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const [saving, setSaving] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const groups = groupHostAccounts(auth.accounts ?? []);
 
-  const save = async (
-    host: string,
-    change: { readonly enabled?: boolean; readonly account?: string | null },
-  ) => {
+  const save = async (host: string, change: Parameters<typeof nextHostAccountChoices>[2]) => {
+    if (!canSave || saving) return false;
     setSaving(true);
     const result = await updateSettings({
       environmentId,
@@ -99,6 +105,7 @@ export function SourceControlAccountSettings({
     });
     setSaving(false);
     if (result._tag === "Success") onSaved();
+    return result._tag === "Success";
   };
 
   if (groups.length === 0) {
@@ -163,7 +170,7 @@ export function SourceControlAccountSettings({
               </div>
               <Switch
                 checked={enabled}
-                disabled={saving}
+                disabled={!canSave || saving}
                 aria-label={gt`Use ${{ label }} on ${{ host: group.host }}`}
                 onCheckedChange={(checked) => void save(group.host, { enabled: checked })}
               />
@@ -176,7 +183,7 @@ export function SourceControlAccountSettings({
                 <div className="w-64 max-w-full">
                   <Select
                     value={pinned}
-                    disabled={saving || !enabled}
+                    disabled={!canSave || saving || !enabled}
                     onValueChange={(value) => {
                       if (typeof value !== "string") return;
                       void save(group.host, {
@@ -242,6 +249,22 @@ export function SourceControlAccountSettings({
                 </div>
               </div>
             ) : null}
+            {definition.kind === "github" &&
+            (group.selectable.length > 1 || choice?.owners || choice?.repositories) ? (
+              <RepositoryAccounts
+                group={group}
+                rules={{ ...choice?.owners, ...choice?.repositories }}
+                revealed={revealed}
+                disabled={!canSave || saving || !enabled}
+                overridden={Boolean(tokens[group.host]) || group.environmentVariable !== null}
+                onChange={(key, account) => {
+                  const kind = key.includes("/") ? "repositories" : "owners";
+                  return save(group.host, {
+                    [kind]: nextGitHubRules(choice?.[kind], key, account),
+                  });
+                }}
+              />
+            ) : null}
             {stalePin ? (
               <div className="flex items-center justify-between gap-3">
                 <p className="text-xs text-warning">
@@ -253,7 +276,7 @@ export function SourceControlAccountSettings({
                 <Button
                   size="xs"
                   variant="outline"
-                  disabled={saving}
+                  disabled={!canSave || saving}
                   onClick={() => void save(group.host, { account: null })}
                 >
                   <T>Use active login</T>
@@ -298,6 +321,93 @@ export function SourceControlAccountSettings({
                 </T>
               </p>
             ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function RepositoryAccounts({
+  group,
+  rules,
+  revealed,
+  disabled,
+  overridden,
+  onChange,
+}: {
+  readonly group: HostAccountGroup;
+  readonly rules: Readonly<Record<string, string>>;
+  readonly revealed: boolean;
+  readonly disabled: boolean;
+  readonly overridden: boolean;
+  readonly onChange: (key: string, account: string | null) => Promise<boolean>;
+}) {
+  const gt = useGT();
+  const [draft, setDraft] = useState("");
+  const target = draft.trim().toLowerCase();
+  const valid =
+    /^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9_.-]+)?$/u.test(target) && !Object.hasOwn(rules, target);
+  const label = gt`Owner or owner/repository`;
+  return (
+    <div className="grid gap-2 border-t border-border pt-3">
+      <p className="text-xs text-muted-foreground">
+        {overridden
+          ? gt`A token overrides these account rules.`
+          : gt`A repository account takes priority over its owner’s account.`}
+      </p>
+      {[...Object.keys(rules).sort(), ""].map((key) => {
+        const login = rules[key];
+        return (
+          <div key={key} className="flex items-center gap-2">
+            <div className="min-w-0 flex-1 truncate font-mono text-xs">
+              {key || (
+                <Input
+                  size="sm"
+                  aria-label={label}
+                  placeholder={label}
+                  disabled={disabled}
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                />
+              )}
+            </div>
+            <div className="w-48 max-w-[48%]">
+              <Select<string>
+                value={login ?? null}
+                disabled={disabled || (!key && !valid)}
+                onValueChange={async (value) => {
+                  if (!value) return;
+                  if (await onChange(key || target, value === ACTIVE_ACCOUNT ? null : value)) {
+                    if (!key) setDraft("");
+                  }
+                }}
+              >
+                <SelectTrigger size="sm" aria-label={key || label}>
+                  <SelectValue placeholder={gt`Account`}>
+                    {() =>
+                      login ? <RedactedLogin account={login} revealed={revealed} /> : gt`Account`
+                    }
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end">
+                  {group.selectable.map((account, index) => (
+                    <SelectItem key={account} value={account}>
+                      <RedactedLogin
+                        account={account}
+                        revealed={revealed}
+                        label={gt`Account ${{ number: index + 1 }}`}
+                      />
+                    </SelectItem>
+                  ))}
+                  {key ? (
+                    <SelectItem value={ACTIVE_ACCOUNT}>
+                      <T>Remove</T>
+                    </SelectItem>
+                  ) : null}
+                </SelectPopup>
+              </Select>
+            </div>
           </div>
         );
       })}

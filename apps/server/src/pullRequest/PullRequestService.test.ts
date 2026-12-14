@@ -1,3 +1,4 @@
+import * as Queue from "effect/Queue";
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -264,6 +265,7 @@ const sshAliasHost = {
 
 function makeService(input: {
   readonly settings?: ServerSettings;
+  readonly settingsChanges?: Stream.Stream<ServerSettings>;
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
   readonly providers: ReadonlyArray<PullRequestProviderApi>;
   readonly resolveHandle?: SourceControlProviderRegistry.SourceControlProviderRegistry["Service"]["resolveHandle"];
@@ -280,6 +282,7 @@ function makeService(input: {
         NodeCrypto.layer,
         Layer.mock(ServerSettingsService.ServerSettingsService)({
           getSettings: Effect.succeed(input.settings ?? DEFAULT_SERVER_SETTINGS),
+          subscribeChanges: Effect.succeed(input.settingsChanges ?? Stream.empty),
         }),
         Layer.succeed(
           PullRequestProviderRegistry.PullRequestProviderRegistry,
@@ -879,7 +882,12 @@ it.effect("routing verifies the current account on the requested host without ca
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
           getRoutingIdentity: (input) => {
-            assert.deepStrictEqual(input, { cwd: "/a", host: "github.example.test" });
+            // The repository names whose account to verify, on a host with one per owner.
+            assert.deepStrictEqual(input, {
+              cwd: "/a",
+              host: "github.example.test",
+              repository: "acme/web",
+            });
             return Effect.succeed({
               viewer,
               accountId: viewer === "first-account" ? "123" : "456",
@@ -4096,4 +4104,163 @@ it.effect(
       assert.strictEqual((yield* service.summary(refP2)).title, "Fresh v3");
       assert.strictEqual(summaryReads, readsBeforeV3 + 1);
     }),
+);
+
+it.effect("reads each repository as the account its scope names", () =>
+  Effect.gen(function* () {
+    const viewerAsked: Array<string | undefined> = [];
+    const searches: Array<{ readonly viewer: string; readonly repositories: string }> = [];
+    const statsAsked: Array<ReadonlyArray<string>> = [];
+    // Two tokens belong to the personal login; they must still use separate batches.
+    const accountOf = (repository: string | undefined) =>
+      repository === "acme/web" || repository === "acme-labs/api" ? "work" : "personal";
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        project({ id: "p2", title: "api", workspaceRoot: "/b", repository: "acme-labs/api" }),
+        project({ id: "p3", title: "docs", workspaceRoot: "/c", repository: "acme/docs" }),
+        project({ id: "p4", title: "blog", workspaceRoot: "/d", repository: "me/blog" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          // The host's own account is the empty scope.
+          credentialScope: ({ repository }) =>
+            Effect.succeed(
+              repository === "acme/docs"
+                ? "docs-token"
+                : accountOf(repository) === "work"
+                  ? "work"
+                  : "",
+            ),
+          getViewer: (input) =>
+            Effect.sync(() => {
+              viewerAsked.push(input.repository);
+              return accountOf(input.repository);
+            }),
+          listChangeRequestsAcross: (input) =>
+            Effect.sync(() => {
+              searches.push({
+                viewer: input.viewer,
+                repositories: input.repositories.toSorted().join(","),
+              });
+              return {
+                items: input.repositories.map((repository, index) => ({
+                  ...batchedChangeRequest(index + 1, repository, "2026-07-02T00:00:00Z"),
+                  author: { login: accountOf(repository), name: null, avatarUrl: null },
+                })),
+                truncated: false,
+              };
+            }),
+          listChangeRequestStats: (input) =>
+            Effect.sync(() => {
+              statsAsked.push(input.changeRequests.map((entry) => entry.repository));
+              return [];
+            }),
+        }),
+      ],
+    });
+
+    const result = yield* service.list({ state: "open", involvement: "all" });
+    assert.strictEqual(viewerAsked.length, 3);
+    // Each account's repositories share one search, whoever owns them.
+    assert.deepStrictEqual(
+      searches.toSorted((left, right) => left.viewer.localeCompare(right.viewer)),
+      [
+        { viewer: "personal", repositories: "acme/docs" },
+        { viewer: "personal", repositories: "me/blog" },
+        { viewer: "work", repositories: "acme-labs/api,acme/web" },
+      ],
+    );
+    // Every row names who it was read as, so each is "authored" by its own account.
+    assert.deepStrictEqual(
+      result.entries
+        .map((entry) => `${entry.repository} ${entry.viewer} ${entry.author?.login}`)
+        .toSorted(),
+      [
+        "acme-labs/api work work",
+        "acme/docs personal personal",
+        "acme/web work work",
+        "me/blog personal personal",
+      ],
+    );
+    assert.strictEqual(result.providers.length, 1);
+    assert.strictEqual(result.providers[0]?.configured, true);
+
+    yield* service.listStats({
+      refs: result.entries.map(({ projectId, repository, number }) => ({
+        projectId,
+        repository,
+        number,
+      })),
+    });
+    assert.deepStrictEqual(statsAsked.map((repositories) => repositories.toSorted()).toSorted(), [
+      ["acme-labs/api", "acme/web"],
+      ["acme/docs"],
+      ["me/blog"],
+    ]);
+  }),
+);
+
+it.effect("reads an open pull request again once an account choice changes", () =>
+  Effect.gen(function* () {
+    let viewers = 0;
+    let previews = 0;
+    let summaries = 0;
+    // The account the repository resolves to, as GitHub reads it from the same settings.
+    let account = "";
+    const changes = yield* Queue.unbounded<ServerSettings>();
+    const service = yield* makeService({
+      settingsChanges: Stream.fromQueue(changes),
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          credentialScope: () => Effect.sync(() => account),
+          getViewer: () =>
+            Effect.sync(() => {
+              viewers++;
+              return account || "personal";
+            }),
+          getChangeRequestPreview: () =>
+            Effect.sync(() => {
+              previews += 1;
+              return { ...changeRequest(1, "2026-07-02T00:00:00Z"), title: account || "personal" };
+            }),
+          getChangeRequestSummary: () =>
+            Effect.sync(() => {
+              summaries += 1;
+              return { ...changeRequest(1, "2026-07-02T00:00:00Z"), title: account || "personal" };
+            }),
+        }),
+      ],
+    });
+    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const read = Effect.suspend(() =>
+      Effect.all([
+        service.list({ state: "open", involvement: "all" }),
+        service.preview(ref),
+        service.summary(ref, { recoverTransientFailure: false }),
+      ]),
+    );
+
+    yield* read;
+    yield* read;
+    assert.deepStrictEqual([viewers, previews, summaries], [1, 1, 1]);
+    const refreshed = yield* service.subscribeRefreshes.pipe(
+      Stream.runHead,
+      Effect.forkChild({ startImmediately: true }),
+    );
+
+    account = "work";
+    yield* Queue.offer(changes, {
+      ...DEFAULT_SERVER_SETTINGS,
+      sourceControlHosts: {
+        github: { hosts: { "github.com": { enabled: true, owners: { acme: "work" } } } },
+      },
+    });
+    yield* Fiber.join(refreshed);
+    const [, preview, summary] = yield* read;
+    assert.strictEqual(preview.title, "work");
+    assert.strictEqual(summary.title, "work");
+    assert.deepStrictEqual([viewers, previews, summaries], [2, 2, 2]);
+  }),
 );

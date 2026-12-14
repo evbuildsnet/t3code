@@ -23598,5 +23598,8 @@
   "1b8cfc667adcf52e": "Réinitialiser l’ouverture des fils à votre dernier message",
   "e49e4b1059a2797c": "défilement position ancre sauter bas fin dernier message réponse début lire",
   "f2e105ed82b1ed6f": "Chargement des éléments ignorés…",
-  "6b499328e2821246": "Charger les éléments ignorés"
+  "6b499328e2821246": "Charger les éléments ignorés",
+  "4904d0e922653074": "Propriétaire ou propriétaire/dépôt",
+  "8a645fb459d0cd3c": "Un jeton est prioritaire sur ces règles de compte.",
+  "ca563f063640f3d7": "Le compte du dépôt est prioritaire sur celui de son propriétaire."
 }

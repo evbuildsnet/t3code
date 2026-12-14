@@ -12,6 +12,7 @@ import {
 import { GITHUB_CREDENTIALED_MEDIA_HOSTS, gitHubLfsMediaUrl } from "../shared/gitHubMedia.ts";
 
 import * as GitHubCredentials from "./GitHubCredentials.ts";
+import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 
 /**
@@ -70,11 +71,7 @@ export const make = Effect.gen(function* () {
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   const signedUrls = new Map<string, { readonly at: number; readonly url: string }>();
 
-  // Both media hosts are served by github.com's account, which is the host `gh` stores it under.
-  // Read on every fetch, so media loads as soon as the user signs in.
-  const credential = Effect.suspend(() => credentials.get("github.com")).pipe(
-    Effect.orElseSucceed(() => null),
-  );
+  const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
 
   const fetchFollowingRedirects = Effect.fnUntraced(function* (
     url: string,
@@ -145,8 +142,12 @@ export const make = Effect.gen(function* () {
   });
 
   return Effect.fn("GitHubMediaFetch.fetchMedia")(function* (request: SourceControlMediaRequest) {
+    const repository = uploadRepository(request);
+    const target = repository ?? request.repository;
+    const credential = Effect.suspend(() => credentials.get("github.com", target)).pipe(
+      Effect.orElseSucceed(() => null),
+    );
     const signedIn = yield* credential;
-    const repository = signedIn === null ? undefined : uploadRepository(request);
     const cacheKey =
       signedIn === null || repository === undefined
         ? null
@@ -184,7 +185,10 @@ export const make = Effect.gen(function* () {
       if (response === null || contentTypeOf(response) !== "text/html") return response;
     }
     if (cacheKey === null || repository === undefined || signedIn === null) return response;
-    const signed = yield* renderSignedUrl(request.url, repository);
+    const signed = yield* policy.withRepositoryAccount(
+      { host: "github.com", repository },
+      renderSignedUrl(request.url, repository),
+    );
     if (signed === null) return response;
     const media = yield* fetchFollowingRedirects(signed, request.headers, null);
     if (

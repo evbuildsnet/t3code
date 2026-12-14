@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -72,6 +73,7 @@ export interface RuntimePolicyV2Shape {
   readonly resolve: (input: {
     readonly thread: OrchestrationV2AppThread;
     readonly modelSelection: ModelSelection;
+    readonly includeEnvironment?: boolean;
   }) => Effect.Effect<ProviderAdapter.ProviderAdapterV2RuntimePolicy, RuntimePolicyV2Error>;
 }
 
@@ -138,6 +140,9 @@ export const layerFromProjectStore: Layer.Layer<
 > = Layer.effect(
   RuntimePolicyV2,
   Effect.gen(function* () {
+    const sourceControl = yield* Effect.serviceOption(
+      SourceControlProviderRegistry.SourceControlProviderRegistry,
+    );
     const projects = yield* ProjectStore.ProjectStoreV2;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
@@ -190,7 +195,17 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
+        const environment =
+          input.includeEnvironment && Option.isSome(sourceControl)
+            ? yield* sourceControl.value.resolve({ cwd }).pipe(
+                Effect.flatMap(
+                  (provider) => provider.agentEnvironment?.(cwd) ?? Effect.succeed({}),
+                ),
+                Effect.orElseSucceed(() => ({})),
+              )
+            : {};
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          ...(Object.keys(environment).length === 0 ? {} : { environment }),
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,

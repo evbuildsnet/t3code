@@ -28,15 +28,17 @@ const TOKEN_VARIABLES = [
 
 const ENTERPRISE_TOKEN_VARIABLES = ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"] as const;
 
-const hostSettings = (
-  hosts: Record<string, { readonly account?: string; readonly enabled?: boolean }>,
-) =>
+type HostChoice = Partial<
+  import("@t3tools/source-control-core/shared/definition").HostAccountChoice
+>;
+
+const hostSettings = (hosts: Record<string, HostChoice>) =>
   Object.fromEntries(
     Object.entries(hosts).map(([host, choice]) => [host, { enabled: true, ...choice }]),
   );
 
 function harness(
-  hosts: Record<string, { readonly account?: string; readonly enabled?: boolean }> = {},
+  hosts: Record<string, HostChoice> = {},
   signedOut: ReadonlyArray<string> = [],
   tokens: Record<string, string> = {},
   activeLogin: string | null = "personal",
@@ -137,10 +139,16 @@ describe("GitHubCredentials", () => {
 
   it.effect("lets an environment token win over a pinned account, as gh does", () => {
     vi.stubEnv("GH_TOKEN", "from-env");
-    const { layer, calls } = harness({ "github.com": { account: "work" } });
+    const { layer, calls } = harness({
+      "github.com": {
+        account: "personal",
+        owners: { acme: "work" },
+        repositories: { "acme/web": "docs" },
+      },
+    });
     return Effect.gen(function* () {
       const credentials = yield* GitHubCredentials.GitHubCredentials;
-      const credential = yield* credentials.get("github.com");
+      const credential = yield* credentials.get("github.com", "acme/web");
       expect(Redacted.value(credential.token)).toBe("from-env");
       expect(credential.source).toBe("env");
       expect(calls).toEqual([]);
@@ -184,6 +192,44 @@ describe("GitHubCredentials", () => {
       expect(calls).toHaveLength(3);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect(
+    "resolves repository, owner and host rules without falling back from a missing work login",
+    () => {
+      const { layer } = harness(
+        {
+          "github.com": {
+            account: "default",
+            owners: { acme: "work", departed: "gone" },
+            repositories: { "acme/handbook": "docs", "acme/legacy": "gone" },
+          },
+          "ghe.example.test": { account: "gone", owners: { acme: "gone" } },
+        },
+        ["gone"],
+      );
+      return Effect.gen(function* () {
+        const credentials = yield* GitHubCredentials.GitHubCredentials;
+        const tokenFor = (host: string, repository: string) =>
+          credentials
+            .get(host, repository)
+            .pipe(Effect.map((credential) => Redacted.value(credential.token)));
+        expect(yield* tokenFor("GitHub.com", "Acme/Handbook")).toBe("token-for-docs");
+        expect(yield* tokenFor("github.com", "acme/web")).toBe("token-for-work");
+        expect((yield* Effect.flip(tokenFor("github.com", "acme/legacy")))._tag).toBe(
+          "GitHubNotSignedInError",
+        );
+        expect((yield* Effect.flip(tokenFor("github.com", "departed/web")))._tag).toBe(
+          "GitHubNotSignedInError",
+        );
+        expect(yield* tokenFor("github.com", "other/web")).toBe("token-for-default");
+        expect(yield* tokenFor("github.com", "constructor/repo")).toBe("token-for-default");
+        expect(yield* tokenFor("github.com", "toString/repo")).toBe("token-for-default");
+        expect((yield* Effect.flip(tokenFor("ghe.example.test", "acme/web")))._tag).toBe(
+          "GitHubNotSignedInError",
+        );
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("falls back to the active login when the pinned one is no longer signed in", () => {
     const { layer, calls } = harness({ "github.com": { account: "gone" } }, ["gone"]);
@@ -235,7 +281,11 @@ describe("GitHubCredentials", () => {
 
   it.effect("uses a token saved in Settings before GH_TOKEN and gh", () => {
     vi.stubEnv("GH_TOKEN", "env-token");
-    const { layer, calls } = harness({}, [], { "github.com": "saved-token" });
+    const { layer, calls } = harness(
+      { "github.com": { owners: { acme: "work" }, repositories: { "acme/web": "docs" } } },
+      [],
+      { "github.com": "saved-token" },
+    );
     return Effect.gen(function* () {
       const credentials = yield* GitHubCredentials.GitHubCredentials;
       const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;

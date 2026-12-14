@@ -38,6 +38,17 @@ const makeEnvironment = (
 ) => DesktopEnvironment.DesktopEnvironment.pipe(Effect.provide(layerEnvironment(overrides, env)));
 
 describe("DesktopEnvironment", () => {
+  it.effect("the fork keeps the existing environment unless launched with a separate home", () =>
+    Effect.gen(function* () {
+      const build = { isPackaged: true, appVersion: "0.1.17-fork.20261214.1" };
+      const daily = yield* makeEnvironment(build);
+      const trial = yield* makeEnvironment(build, { T3CODE_HOME: "/Users/alice/.t3-fork" });
+      assert.equal(daily.displayName, "T3 Code (Fork)");
+      assert.equal(daily.stateDir, "/Users/alice/.t3/userdata");
+      assert.equal(trial.stateDir, "/Users/alice/.t3-fork/userdata");
+      assert.notEqual(trial.appDataDirectory, daily.appDataDirectory);
+    }),
+  );
   it.effect("uses the packaged Windows server sidecar as the backend root", () =>
     Effect.gen(function* () {
       const environment = yield* makeEnvironment({

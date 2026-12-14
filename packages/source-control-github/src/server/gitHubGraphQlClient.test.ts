@@ -39,6 +39,7 @@ function harness(
           ...(options?.account === undefined ? {} : { account: options.account }),
           fingerprint: `${host}:secret`,
         }),
+      accountFor: () => Effect.undefined,
       saved: () => Effect.succeedNone,
       fingerprint: (host, token) => Effect.succeed(`${host}:${token}`),
       invalidate: () =>

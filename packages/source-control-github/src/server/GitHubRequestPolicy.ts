@@ -34,6 +34,20 @@ export const PinnedGitHubCredential = Context.Reference<{
   defaultValue: () => null,
 });
 
+/**
+ * Which repository the requests inside are about, set by `withRepositoryAccount`: the credential
+ * is the one Settings choose for `repository` (`owner/name`, or just an owner), and `credential`
+ * is the fingerprint of the one it is actually read with, which GraphQL batches split by so one
+ * batch never mixes two credentials' lookups.
+ */
+export const GitHubCredentialRepository = Context.Reference<{
+  readonly host: string;
+  readonly repository: string;
+  readonly held: ChosenCredential | null;
+} | null>("@t3tools/source-control-github/server/GitHubRequestPolicy/GitHubCredentialRepository", {
+  defaultValue: () => null,
+});
+
 export class GitHubApiRequestError extends Schema.TaggedError<GitHubApiRequestError>()(
   "GitHubApiRequestError",
   { host: Schema.String, operation: Schema.String, cause: Schema.Defect() },
@@ -273,6 +287,19 @@ export class GitHubRequestPolicy extends Context.Service<
       options?: { readonly personal?: boolean },
     ) => Effect.Effect<GitHubHeldCredential, GitHubApiError>;
     /** The app sign-in's own credential, whatever else outranks it; none when not signed in. */
+    readonly withRepositoryAccount: <A, E, R>(
+      input: { readonly host: string; readonly repository: string | null },
+      effect: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
+    /**
+     * The fingerprint of the credential `repository` is read with on `host`, or a repository-specific
+     * scope for failures so an unreadable project cannot borrow another project’s login.
+     */
+    readonly agentEnvironment: (
+      host: string,
+      repository: string,
+    ) => Effect.Effect<Readonly<Record<string, Redacted.Redacted<string>>>>;
+    readonly credentialScope: (host: string, repository: string) => Effect.Effect<string>;
     readonly appCredential: (
       host: string,
     ) => Effect.Effect<Option.Option<GitHubHeldCredential>, GitHubAppSignIn.GitHubAppSessionError>;
@@ -330,7 +357,9 @@ export const make = Effect.gen(function* () {
   const slots = yield* Semaphore.make(CONCURRENCY);
 
   const personalCredential = (host: string) =>
-    credentials.get(host).pipe(
+    Effect.flatMap(GitHubCredentialRepository, (selected) =>
+      credentials.get(host, selected?.host === host ? selected.repository : null),
+    ).pipe(
       Effect.map((held): ChosenCredential => ({
         token: held.token,
         fingerprint: held.fingerprint,
@@ -364,6 +393,10 @@ export const make = Effect.gen(function* () {
         fromApp: false,
       } satisfies ChosenCredential;
     }
+    const selected = yield* GitHubCredentialRepository;
+    if (selected?.host === host && selected.held && (!personal || !selected.held.fromApp)) {
+      return selected.held;
+    }
     const saved = yield* credentials.saved(host);
     if (Option.isSome(saved)) {
       return {
@@ -373,7 +406,13 @@ export const make = Effect.gen(function* () {
         fromApp: false,
       };
     }
-    if (personal) return yield* personalCredential(host);
+    if (
+      personal ||
+      (selected?.host === host &&
+        (yield* credentials.accountFor(host, selected.repository)) !== undefined)
+    ) {
+      return yield* personalCredential(host);
+    }
     const app = yield* Effect.result(appCredential(host));
     // An app session that cannot refresh right now steps aside for the user's own credential.
     if (Result.isFailure(app)) {
@@ -391,6 +430,32 @@ export const make = Effect.gen(function* () {
         ...originOf(held),
       })),
     );
+
+  const forRepository = (host: string, repository: string) =>
+    choose(host, false).pipe(
+      Effect.provideService(GitHubCredentialRepository, { host, repository, held: null }),
+      Effect.orElseSucceed(() => null),
+    );
+
+  const credentialScope: GitHubRequestPolicy["Service"]["credentialScope"] = (host, repository) =>
+    forRepository(normalizeHost(host), repository).pipe(
+      Effect.map((held) => held?.fingerprint ?? `unavailable:${repository.toLowerCase()}`),
+    );
+
+  const withRepositoryAccount: GitHubRequestPolicy["Service"]["withRepositoryAccount"] = Effect.fn(
+    "GitHubRequestPolicy.withRepositoryAccount",
+  )(function* <A, E, R>(
+    input: { readonly host: string; readonly repository: string | null },
+    effect: Effect.Effect<A, E, R>,
+  ) {
+    const host = normalizeHost(input.host);
+    const repository = input.repository;
+    if (!repository || (yield* GitHubCredentialRepository)?.host === host) return yield* effect;
+    const held = yield* forRepository(host, repository);
+    return yield* effect.pipe(
+      Effect.provideService(GitHubCredentialRepository, { host, repository, held }),
+    );
+  });
 
   // The REST/GraphQL transport span owns request and quota metadata.
   const request: GitHubRequestPolicy["Service"]["request"] = Effect.fnUntraced(function* <A, E, R>(
@@ -518,7 +583,22 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  return GitHubRequestPolicy.of({ request, credential, appCredential });
+  const agentEnvironment: GitHubRequestPolicy["Service"]["agentEnvironment"] = Effect.fn(
+    "GitHub.agentEnvironment",
+  )(function* (host, repository) {
+    const account = yield* credentials.accountFor(host, repository);
+    if (account === undefined) return {};
+    const held = yield* forRepository(host, repository);
+    return held?.source === "gh" && held.account === account ? { GH_TOKEN: held.token } : {};
+  });
+  return GitHubRequestPolicy.of({
+    agentEnvironment,
+    request,
+    credential,
+    appCredential,
+    withRepositoryAccount,
+    credentialScope,
+  });
 });
 
 export const layer = Layer.effect(GitHubRequestPolicy, make);

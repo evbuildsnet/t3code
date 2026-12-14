@@ -7,7 +7,12 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubMediaFetch from "./gitHubMediaFetch.ts";
+import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubRest from "./GitHubRest.ts";
+
+const policy = Layer.mock(GitHubRequestPolicy.GitHubRequestPolicy)({
+  withRepositoryAccount: (_input, read) => read,
+});
 
 const PR_REPOSITORY = "enterprise/private";
 
@@ -25,6 +30,7 @@ const makeSsoFixture = (uploadUrl: string) => {
       source: "gh" as const,
     }));
   const layer = Layer.mergeAll(
+    policy,
     Layer.mock(GitHubCredentials.GitHubCredentials)({ get: credential }),
     Layer.mock(GitHubRest.GitHubRest)({
       rest: (input) =>
@@ -92,7 +98,8 @@ describe("GitHubMediaFetch", () => {
       expect(authorizations).toEqual([undefined, "Bearer signed-in", "Bearer signed-in"]);
     }).pipe(
       Effect.provide(
-        Layer.merge(
+        Layer.mergeAll(
+          policy,
           Layer.mock(GitHubRest.GitHubRest)({}),
           Layer.mock(GitHubCredentials.GitHubCredentials)({
             get: (host) =>
@@ -140,7 +147,8 @@ describe("GitHubMediaFetch", () => {
       ]);
     }).pipe(
       Effect.provide(
-        Layer.merge(
+        Layer.mergeAll(
+          policy,
           Layer.mock(GitHubRest.GitHubRest)({}),
           Layer.mock(GitHubCredentials.GitHubCredentials)({
             get: (host) =>
@@ -296,7 +304,8 @@ describe("GitHubMediaFetch", () => {
         expect(lfsChanged?.headers["content-type"]).toBe("image/png");
       }).pipe(
         Effect.provide(
-          Layer.merge(
+          Layer.mergeAll(
+            policy,
             Layer.mock(GitHubRest.GitHubRest)({}),
             Layer.mock(GitHubCredentials.GitHubCredentials)({
               get: (host) =>

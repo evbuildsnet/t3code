@@ -1399,6 +1399,7 @@ export const layer: Layer.Layer<
 
       const resolvedPolicy = yield* runtimePolicy
         .resolve({
+          includeEnvironment: true,
           thread: projection.thread,
           modelSelection: run.modelSelection,
         })

@@ -23561,5 +23561,8 @@
   "1b8cfc667adcf52e": "Threads bei deiner letzten Nachricht öffnen auf Standard zurücksetzen",
   "e49e4b1059a2797c": "scrollen position anker springen unten ende letzte nachricht antwort anfang lesen",
   "f2e105ed82b1ed6f": "Übersprungene Einträge werden geladen…",
-  "6b499328e2821246": "Übersprungene Einträge laden"
+  "6b499328e2821246": "Übersprungene Einträge laden",
+  "4904d0e922653074": "Inhaber oder Inhaber/Repository",
+  "8a645fb459d0cd3c": "Ein Token hat Vorrang vor diesen Kontoregeln.",
+  "ca563f063640f3d7": "Das Konto für ein Repository hat Vorrang vor dem Konto für dessen Inhaber."
 }

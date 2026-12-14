@@ -99,18 +99,18 @@ export const desktopClerkFrontendApiHostname = resolveDesktopClerkFrontendApiHos
 
 const decodeLaunchInstanceMetadata = Schema.decodeUnknownOption(
   Schema.Struct({
-    stageLabel: Schema.Literals(["Dev", "Beta", "Nightly"]),
+    stageLabel: Schema.Literals(["Dev", "Beta", "Nightly", "Fork"]),
     execPath: Schema.String,
   }),
 );
 
-function createDesktopClerkBridge(tokenDirectory: string, isDevelopment: boolean) {
+function createDesktopClerkBridge(tokenDirectory: string, scheme: string) {
   return createClerkBridge({
     storage: storage({ path: tokenDirectory }),
     manageSingleInstanceLock: false,
     passkeys: true,
     renderer: {
-      scheme: ElectronProtocol.getDesktopScheme(isDevelopment),
+      scheme,
       host: ElectronProtocol.DESKTOP_HOST,
     },
   });
@@ -171,7 +171,11 @@ export const make = Effect.gen(function* () {
       try: () =>
         createDesktopClerkBridge(
           path.resolve(environment.stateDir, "clerk"),
-          environment.isDevelopment,
+          // Clerk claims the callback scheme at startup. Leave the installed app’s handler alone.
+          stageLabel === "Fork" &&
+            environment.baseDir !== path.join(environment.homeDirectory, ".t3")
+            ? "t3code-fork"
+            : ElectronProtocol.getDesktopScheme(environment.isDevelopment),
         ),
       catch: (cause) =>
         new DesktopClerkBridgeInitializationError({

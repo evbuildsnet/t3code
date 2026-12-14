@@ -30,15 +30,47 @@ export function groupHostAccounts(
   });
 }
 
+type AccountRules = Readonly<Record<string, string>>;
+
+const hasRules = (rules: AccountRules | undefined): rules is AccountRules =>
+  rules !== undefined && Object.keys(rules).length > 0;
+
 export function nextHostAccountChoices(
   current: HostCredentialSettings["hosts"],
   host: string,
-  change: { readonly enabled?: boolean; readonly account?: string | null },
+  change: {
+    readonly enabled?: boolean;
+    readonly account?: string | null;
+    readonly owners?: AccountRules;
+    readonly repositories?: AccountRules;
+  },
 ): HostCredentialSettings["hosts"] {
   const previous = current[host];
   const enabled = change.enabled ?? previous?.enabled ?? true;
   const account = change.account === undefined ? previous?.account : (change.account ?? undefined);
+  const owners = change.owners ?? previous?.owners;
+  const repositories = change.repositories ?? previous?.repositories;
   const { [host]: _replaced, ...rest } = current;
-  if (enabled && account === undefined) return rest;
-  return { ...rest, [host]: { enabled, ...(account === undefined ? {} : { account }) } };
+  if (enabled && account === undefined && !hasRules(owners) && !hasRules(repositories)) {
+    return rest;
+  }
+  return {
+    ...rest,
+    [host]: {
+      enabled,
+      ...(account === undefined ? {} : { account }),
+      ...(hasRules(owners) ? { owners } : {}),
+      ...(hasRules(repositories) ? { repositories } : {}),
+    },
+  };
+}
+
+export function nextGitHubRules(
+  current: AccountRules | undefined,
+  key: string,
+  account: string | null,
+): AccountRules {
+  const normalized = key.trim().toLowerCase();
+  const { [normalized]: _replaced, ...rest } = current ?? {};
+  return account === null ? rest : { ...rest, [normalized]: account };
 }

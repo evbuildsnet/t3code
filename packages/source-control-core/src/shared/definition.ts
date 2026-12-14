@@ -233,7 +233,14 @@ export const SourceControlHostName = TrimmedNonEmptyString.pipe(
   Schema.decodeTo(Schema.String, SchemaTransformation.toLowerCase()),
 );
 
+const AccountRules = Schema.Record(
+  TrimmedNonEmptyString.pipe(Schema.decodeTo(Schema.String, SchemaTransformation.toLowerCase())),
+  TrimmedNonEmptyString,
+);
+
 export const HostAccountChoice = Schema.Struct({
+  owners: Schema.optionalKey(AccountRules),
+  repositories: Schema.optionalKey(AccountRules),
   account: Schema.optionalKey(TrimmedNonEmptyString),
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });

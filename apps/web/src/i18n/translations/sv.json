@@ -23327,5 +23327,8 @@
   "1b8cfc667adcf52e": "Återställ öppna trådar vid ditt senaste meddelande",
   "e49e4b1059a2797c": "rulla position ankare hoppa botten slut senaste meddelande svar början läsa",
   "f2e105ed82b1ed6f": "Läser in överhoppade objekt…",
-  "6b499328e2821246": "Läs in överhoppade objekt"
+  "6b499328e2821246": "Läs in överhoppade objekt",
+  "4904d0e922653074": "Ägare eller ägare/kodförråd",
+  "8a645fb459d0cd3c": "En token har företräde framför dessa kontoregler.",
+  "ca563f063640f3d7": "Kontot för kodförrådet har företräde framför ägarens konto."
 }

@@ -1,3 +1,4 @@
+import type * as Redacted from "effect/Redacted";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
@@ -132,6 +133,9 @@ export class SourceControlProvider extends Context.Service<
   SourceControlProvider,
   {
     readonly kind: SourceControlProviderKind;
+    readonly agentEnvironment?: (
+      cwd: string,
+    ) => Effect.Effect<Readonly<Record<string, Redacted.Redacted<string>>>>;
     /** The caller verifies owners, so hosts may drop unsupported `owner:branch` selectors. */
     readonly headBranchProbe?: (input: {
       readonly headSelectors: ReadonlyArray<string>;
