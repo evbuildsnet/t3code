@@ -135,13 +135,12 @@ function settlementPullRequestLinks(
   });
 }
 
-// Agents also link PRs they handle from another checkout. A branch name alone
-// can match a different repository or a fork.
 function threadOwnsPullRequest(thread: ProjectionStore.ProjectionSettlementCandidate) {
   const branch = thread.branchPullRequest && legacyThreadPullRequestKey(thread.branchPullRequest);
   return (link: SettlementPullRequestLink) =>
     link.source === "created" ||
     link.source === "manual" ||
+    link.source === "agent" ||
     (branch != null && threadPullRequestKeysEqual(link, branch));
 }
 
