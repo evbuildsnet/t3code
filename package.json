@@ -25,6 +25,7 @@
     "icons:export:android": "node scripts/export-android-icons.ts",
     "build": "vp run --filter './apps/*' build",
     "build:marketing": "vp run --filter @t3tools/marketing build",
+    "build:fork": "PATH=$HOME/.vite-plus/package_manager/pnpm/12.26.0/pnpm/bin:$PATH RUSTUP_TOOLCHAIN=1.95.0 node scripts/build-desktop-artifact.ts --local-fork --platform mac --target dir --arch arm64",
     "build:desktop": "vp run --filter @t3tools/desktop --filter t3 build",
     "build:desktop:bundle": "vp run --filter @t3tools/desktop build:bundle",
     "build:resource-monitor": "cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml",

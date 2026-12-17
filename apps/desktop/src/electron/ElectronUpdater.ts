@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Runs the same shell command electron-updater would, without blocking.
 import * as NodeChildProcess from "node:child_process";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -9,6 +10,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
+import { checkLocalFork, swapLocalFork } from "./localForkUpdate.ts";
 import { AppImageUpdater, autoUpdater, DebUpdater, MacUpdater } from "electron-updater";
 
 type AutoUpdater = typeof autoUpdater;
@@ -198,6 +200,16 @@ export class ElectronUpdater extends Context.Service<
       manualInstall: boolean,
     ) => Effect.Effect<void, ElectronUpdaterCheckForUpdatesError>;
     readonly downloadUpdate: Effect.Effect<void, ElectronUpdaterDownloadUpdateError>;
+    readonly checkLocalFork: (
+      bundle: string,
+      current: string,
+    ) => Effect.Effect<string | null, ElectronUpdaterCheckForUpdatesError>;
+    readonly installLocalFork: (
+      active: string,
+      staged: string,
+      current: string,
+      expected: string,
+    ) => Effect.Effect<void, ElectronUpdaterQuitAndInstallError>;
     readonly prepareInstall: Effect.Effect<void, ElectronUpdaterQuitAndInstallError>;
     readonly quitAndInstall: (options: {
       readonly isSilent: boolean;
@@ -353,6 +365,33 @@ export const make = ElectronUpdater.of({
       catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel, cause }),
     }).pipe(Effect.asVoid);
   }),
+  checkLocalFork: Effect.fn("ElectronUpdater.checkLocalFork")(function* (bundle, current) {
+    const arch = yield* HostProcess.Architecture;
+    return yield* Effect.tryPromise({
+      try: () => checkLocalFork(bundle, current, arch),
+      catch: (cause) => new ElectronUpdaterCheckForUpdatesError({ channel: "fork", cause }),
+    });
+  }),
+  installLocalFork: Effect.fn("ElectronUpdater.installLocalFork")(
+    function* (active, staged, current, expected) {
+      const arch = yield* HostProcess.Architecture;
+      return yield* Effect.tryPromise({
+        try: async () => {
+          const execPath = Electron.app.getPath("exe");
+          await swapLocalFork(active, staged, current, expected, arch);
+          Electron.app.relaunch({ execPath, args: [] });
+          Electron.app.quit();
+        },
+        catch: (cause) =>
+          new ElectronUpdaterQuitAndInstallError({
+            channel: "fork",
+            isSilent: true,
+            isForceRunAfter: true,
+            cause,
+          }),
+      });
+    },
+  ),
   prepareInstall: prepareInstall(),
   quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function ({
     isSilent,

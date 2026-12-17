@@ -80,6 +80,14 @@ describe("resolveFleetTargetVersion", () => {
 });
 
 describe("collectServerUpdateTargets", () => {
+  it("never asks a remote host to install a private desktop build", () => {
+    const { targets } = collectServerUpdateTargets(
+      [machine("service", "0.0.40", "boot-service")],
+      "0.1.17-fork.20261217.3",
+    );
+    expect(targets).toEqual([]);
+  });
+
   it("updates remote servers that can move to the target and names every skipped one", () => {
     const { targets, skipped } = collectServerUpdateTargets(
       [

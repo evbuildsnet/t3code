@@ -41,7 +41,7 @@ export function getDesktopUpdateReleaseUrl(
   repository: string | undefined = import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY,
 ): string | null {
   const normalizedVersion = version?.trim();
-  if (!normalizedVersion) return null;
+  if (!normalizedVersion || normalizedVersion.includes("-fork.")) return null;
   return `${desktopReleaseRepositoryUrl(repository)}/tag/v${encodeURIComponent(normalizedVersion)}`;
 }
 

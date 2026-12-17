@@ -420,6 +420,21 @@ export const make = Effect.gen(function* () {
   // Any user can set the mock flag, so it never replaces an administrator's update source.
   const mockUpdates = config.mockUpdates && policy.message === null;
 
+  const fork =
+    environment.platform === "darwin" &&
+    environment.appVersion.includes("-fork.") &&
+    !mockUpdates &&
+    policy.feedUrl === undefined &&
+    policy.message === null
+      ? {
+          active: environment.path.resolve(environment.resourcesPath, "../.."),
+          staged: environment.path.join(
+            environment.homeDirectory,
+            "Library/Application Support/T3 Code (Fork)/Updates/T3 Code (Fork).app",
+          ),
+        }
+      : undefined;
+
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
   const installRunningBackendsRef = yield* Ref.make<
     ReadonlyArray<DesktopBackendPool.DesktopBackendInstance>
@@ -524,7 +539,10 @@ export const make = Effect.gen(function* () {
         manualInstall,
         disabledByEnv: config.disableAutoUpdate,
         hasUpdateFeedConfig:
-          Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined,
+          fork !== undefined ||
+          Option.isSome(appUpdateYmlConfig) ||
+          mockUpdates ||
+          policy.feedUrl !== undefined,
       }),
     );
   });
@@ -636,6 +654,21 @@ export const make = Effect.gen(function* () {
   const runUpdaterCheck = Effect.fn("desktop.updates.runUpdaterCheck")(function* (
     allowDowngrade: boolean,
   ) {
+    if (fork) {
+      const version = yield* electronUpdater.checkLocalFork(fork.staged, environment.appVersion);
+      const checkedAt = yield* currentIsoTimestamp;
+      const state = yield* Ref.get(updateStateRef);
+      const empty = reduceDesktopUpdateStateOnNoUpdate(
+        { ...state, downloadedVersion: null },
+        checkedAt,
+      );
+      yield* setState(
+        version && (yield* offerable(version, state))
+          ? reduceDesktopUpdateStateOnDownloadComplete(empty, version)
+          : empty,
+      );
+      return;
+    }
     const restoreDowngrade = yield* electronUpdater.allowDowngrade;
     if (allowDowngrade && !manualInstall) yield* electronUpdater.setAllowDowngrade(true);
     return yield* electronUpdater
@@ -1039,6 +1072,17 @@ export const make = Effect.gen(function* () {
         yield* Ref.set(installRunningBackendsRef, []);
 
         return yield* Effect.gen(function* () {
+          if (fork) {
+            const confirmed = (yield* Ref.get(updateStateRef)).downloadedVersion;
+            const available = yield* electronUpdater
+              .checkLocalFork(fork.staged, environment.appVersion)
+              .pipe(Effect.orElseSucceed(() => null));
+            if (available !== confirmed) {
+              yield* resetInstallAction;
+              yield* checkForUpdates("local-build-changed");
+              return { accepted: false, completed: false, failed: false };
+            }
+          }
           yield* writeUpdateRestartMarker;
           yield* writeUpdateInProgressMarker;
           const state = yield* Ref.get(updateStateRef);
@@ -1062,7 +1106,7 @@ export const make = Effect.gen(function* () {
           preparingInstall = preparation;
           const [prepared] = yield* Effect.all(
             [
-              Effect.exit(electronUpdater.prepareInstall),
+              Effect.exit(fork ? Effect.void : electronUpdater.prepareInstall),
               Effect.forEach(
                 instances,
                 (instance) =>
@@ -1084,10 +1128,19 @@ export const make = Effect.gen(function* () {
             yield* handleUpdaterError(preparation.error.value);
             return { accepted: true, completed: false, failed: true };
           }
-          yield* electronUpdater.quitAndInstall({
-            isSilent: true,
-            isForceRunAfter: true,
-          });
+          if (fork && state.downloadedVersion !== null) {
+            yield* electronUpdater.installLocalFork(
+              fork.active,
+              fork.staged,
+              environment.appVersion,
+              state.downloadedVersion,
+            );
+          } else {
+            yield* electronUpdater.quitAndInstall({
+              isSilent: true,
+              isForceRunAfter: true,
+            });
+          }
           return { accepted: true, completed: false, failed: false };
         }).pipe(
           Effect.catchTags({
@@ -1520,6 +1573,23 @@ export const make = Effect.gen(function* () {
         return;
       }
       yield* Ref.set(updaterConfiguredRef, true);
+
+      if (fork) {
+        const directory = environment.path.dirname(fork.staged);
+        yield* fileSystem.makeDirectory(directory, { recursive: true, mode: 0o700 }).pipe(
+          Effect.andThen(
+            fileSystem.watch(directory).pipe(
+              Stream.debounce("500 millis"),
+              Stream.runForEach(() => checkForUpdates("local-build")),
+            ),
+          ),
+          Effect.catch(() =>
+            logUpdaterWarning("Local update folder unavailable. Using periodic checks."),
+          ),
+          Effect.forkScoped,
+        );
+        return yield* startUpdatePollers;
+      }
 
       yield* electronUpdater.setAutoDownload(false);
       yield* electronUpdater.setAutoInstallOnAppQuit(false);

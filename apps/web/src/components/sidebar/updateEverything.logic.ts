@@ -111,6 +111,8 @@ export function collectServerUpdateTargets(
 } {
   const targets: ServerUpdateTarget[] = [];
   const skipped: SkippedMachine[] = [];
+  // Private Mac builds have no corresponding server release in the registry.
+  if (targetVersion.includes("-fork.")) return { targets, skipped };
   for (const machine of machines) {
     const config = machine.serverConfig;
     if (machine.hostedByThisApp) continue;

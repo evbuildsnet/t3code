@@ -35,6 +35,29 @@ const nextPublishedState = (emit: () => void) =>
   });
 
 describe("DesktopUpdates", () => {
+  it.effect("offers a local fork without a feed and installs only the confirmed version", () => {
+    const localBuild = "0.1.17-fork.20261217.10";
+    const harness = makeHarness({
+      appVersion: "0.1.17-fork.20261217.9",
+      localBuild,
+      env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const { state } = yield* updates.check("web-ui");
+        assert.equal(state.status, "downloaded");
+        assert.equal(state.downloadedVersion, localBuild);
+        assert.isFalse((yield* updates.installPrepared("0.1.17-fork.20261217.8")).accepted);
+        assert.isTrue((yield* updates.installPrepared(localBuild)).accepted);
+        assert.include(harness.installSteps, "installLocalFork:" + localBuild);
+        assert.equal(harness.checkCount(), 0);
+        assert.equal(harness.quitAndInstalls(), 0);
+      }),
+    ).pipe(Effect.provide(harness.layer));
+  });
+
   it.effect("updates Linux .deb installs and leaves other non-AppImage installs off", () =>
     Effect.gen(function* () {
       const linuxState = (packageType: string | undefined) =>

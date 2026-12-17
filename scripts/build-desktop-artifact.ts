@@ -48,6 +48,7 @@ import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import { resolveEntryType } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
@@ -4467,7 +4468,40 @@ export const copyDesktopBuildArtifacts = Effect.fn("copyDesktopBuildArtifacts")(
   return copiedArtifacts;
 });
 
+const buildLocalFork = Effect.fn("buildLocalFork")(function* (options: ResolvedBuildOptions) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const now = yield* DateTime.now;
+  const day = DateTime.formatIsoDate(now).replaceAll("-", "");
+  const version = `0.1.17-fork.${day}.${Math.floor(DateTime.toEpochMillis(now) / 1000)}`;
+  const outputDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-local-fork-" });
+  yield* buildDesktopArtifactUnlocked({ ...options, version, outputDir, skipBuild: false });
+  const app = "T3 Code (Fork).app";
+  const bundle = path.join(outputDir, "mac-arm64", app);
+  for (const args of [
+    ["--force", "--deep", "--sign", "-"],
+    ["--verify", "--deep", "--strict"],
+  ]) {
+    yield* runCommand(ChildProcess.make("/usr/bin/codesign", [...args, bundle]), {
+      label: "codesign local fork",
+      verbose: options.verbose,
+    });
+  }
+  const directory = path.join(
+    yield* HostProcess.HomeDirectory,
+    "Library/Application Support/T3 Code (Fork)/Updates",
+  );
+  yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
+  const ready = path.join(directory, app);
+  if (yield* fs.exists(ready)) yield* fs.rename(ready, path.join(outputDir, "previous.app"));
+  yield* fs.rename(bundle, ready);
+  yield* Effect.log(`Local fork ${version} ready at ${ready}`);
+});
+
 const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
+  localFork: Flag.Boolean("local-fork").pipe(
+    Flag.withDescription("Publish a signed local Mac build to the fork's update folder."),
+  ),
   platform: Flag.Literals("platform", BuildPlatform.literals).pipe(
     Flag.withDescription("Build platform (env: T3CODE_DESKTOP_PLATFORM)."),
     Flag.optional,
@@ -4529,7 +4563,14 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
   ),
 }).pipe(
   Command.withDescription("Build a desktop artifact for T3 Code."),
-  Command.withHandler((input) => Effect.flatMap(resolveBuildOptions(input), buildDesktopArtifact)),
+  Command.withHandler(
+    Effect.fn(function* (input) {
+      const options = yield* resolveBuildOptions(input);
+      if (input.localFork)
+        return yield* withDesktopBuildLock(yield* RepoRoot, buildLocalFork(options));
+      return yield* buildDesktopArtifact(options);
+    }),
+  ),
 );
 
 const cliRuntimeLayer = Layer.mergeAll(Logger.layer([Logger.consolePretty()]), NodeServices.layer);
