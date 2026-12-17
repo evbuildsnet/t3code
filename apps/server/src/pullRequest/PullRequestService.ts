@@ -287,9 +287,10 @@ export class PullRequestService extends Context.Service<
     readonly changes: (input: PullRequestRef) => Effect.Effect<Stream.Stream<void>>;
     /** Whether the project's checkout is on a forge T3 reads change requests from. */
     readonly servesProject: (projectId: ProjectId) => Effect.Effect<boolean>;
-    /** The project as `servesProject` sees it: identity resolved, its forge refined. */
+    /** Resolve the root's forge, or a named tracked repository when the root has no identity. */
     readonly addressedProject: (
       projectId: ProjectId,
+      repository?: string,
     ) => Effect.Effect<OrchestrationProjectShell | undefined, PullRequestError>;
     readonly threadComments: (
       input: PullRequestThreadCommentsInput,
@@ -1511,12 +1512,32 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => true),
     );
 
-  const addressedProject: PullRequestService["Service"]["addressedProject"] = (projectId) =>
+  const addressedProject: PullRequestService["Service"]["addressedProject"] = (
+    projectId,
+    repository,
+  ) =>
     listWorkspaceProjects({ projectId }).pipe(
       Effect.map(({ projects, supported }) => {
         const root = projects.find((project) => project.id === projectId);
-        // One of several tracked repositories is no default for a pull request named by number.
-        const own = supported.find((candidate) => candidate.project === root);
+        let selected = root;
+        if (root?.repositoryIdentity == null && repository !== undefined) {
+          const path = repository.toLowerCase();
+          // Even a forge we cannot read makes the same path on another host ambiguous.
+          let matchedHost: string | undefined;
+          for (const project of projects) {
+            const identity = project.repositoryIdentity;
+            if (
+              !identity ||
+              sourceControlDefinitions.repositorySelector(identity)?.toLowerCase() !== path
+            )
+              continue;
+            const host = sourceControlDefinitions.changeRequestHost(identity, identity.provider);
+            if (!host || (matchedHost !== undefined && matchedHost !== host)) return root;
+            if (matchedHost === undefined) selected = project;
+            matchedHost = host;
+          }
+        }
+        const own = supported.find((candidate) => candidate.project === selected);
         if (own === undefined) return root;
         const identity = own.project.repositoryIdentity;
         return identity == null || identity.provider === own.kind

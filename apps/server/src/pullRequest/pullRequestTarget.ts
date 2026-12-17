@@ -37,7 +37,7 @@ export class PullRequestHostRequiredError extends Schema.TaggedError<PullRequest
   {},
 ) {
   override get message(): string {
-    return "This thread's project has no recognised remote. Pass host or url.";
+    return "Cannot determine a unique host for this repository. Pass the full PR or MR URL as url to pull_request_read or link_pull_request.";
   }
 }
 

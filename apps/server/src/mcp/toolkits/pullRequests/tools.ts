@@ -750,18 +750,19 @@ export const MergePullRequestResult = Schema.Struct({
 export type MergePullRequestResult = typeof MergePullRequestResult.Type;
 
 const ReadPullRequestTool = Tool.make("pull_request_read", {
-  description: "PR state and check counts.",
+  description: "PR status and checks.",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
+    url: PullRequestTargetInput.fields.url,
     include: Schema.optional(
       Schema.Array(PullRequestReadSection).annotate({
-        description: "threads: unresolved. artifacts: GitHub metadata.",
+        description: "Unresolved threads. GitHub artifacts.",
       }),
     ),
     includeResolved: Schema.optional(Schema.Boolean),
     artifact: Schema.optional(
       PullRequestArtifactSelector.annotate({
-        description: "Body by number or first exact name. Follow artifacts.nextCursor.",
+        description: "Body by # or first exact name. See artifacts.nextCursor.",
       }),
     ),
     cursor: Schema.optional(TrimmedNonEmptyString),

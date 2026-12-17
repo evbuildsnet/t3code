@@ -25,6 +25,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
@@ -41,6 +42,7 @@ import {
   type PullRequestTestThread,
   v2PullRequestThread,
 } from "../../../../testkit/PullRequestFixtures.ts";
+import { makePullRequestServiceHarness } from "../../../../testkit/PullRequestServiceHarness.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -781,7 +783,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       updatedAt: "2026-08-02T00:00:00.000Z",
       ...overrides,
     });
-    const detail: PullRequestDetail = {
+    const detail = {
       provider: SourceControlProviderKind.make("github"),
       capabilities: {
         artifacts: true,
@@ -846,7 +848,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         },
         { name: "Docs", status: "skipped", description: null, url: null },
       ],
-    };
+    } satisfies PullRequestDetail;
     const reviewThread = (id: string, isResolved: boolean) => ({
       id,
       path: "a.ts",
@@ -875,7 +877,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           editedAt: "2026-11-01T00:03:00Z",
           url: null,
         };
-        const meta = { type: "generic", commitSha: detail.headSha!, updatedAt: detail.updatedAt };
+        const meta = { type: "generic", commitSha: detail.headSha, updatedAt: detail.updatedAt };
         const reports = [7, 8].map((number) => ({ ...meta, number, name: "Coverage" }));
         const body = "All lines covered";
         const preview = { author: null, markdown: body, body, truncated: false };
@@ -993,6 +995,75 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect(asked).toMatchObject([
           { host: "dev.azure.com", repository: "contoso/project/_git/repo", number: 123 },
         ]);
+      }),
+    );
+
+    it.effect("reads an unlinked GitLab MR by tracked path and needs a URL across hosts", () =>
+      Effect.gen(function* () {
+        const project = {
+          ...makeProject(null),
+          trackedFolders: [
+            { name: "other", path: "/workspace/other" },
+            { name: "app", path: "/workspace/app" },
+          ],
+        };
+        const repository = "acme/group/ui/app";
+        const url = (host: string) => `https://${host}/${repository}/-/merge_requests/42`;
+        const identity = (host: string, path: string) => ({
+          canonicalKey: `${host}/${path}`,
+          displayName: path,
+          provider: SourceControlProviderKind.make("gitlab"),
+          locator: {
+            source: "git-remote" as const,
+            remoteName: "origin",
+            remoteUrl: `git@${host}:${path}.git`,
+          },
+        });
+        const { service, setProjectIdentity } = yield* makePullRequestServiceHarness({
+          projects: [project],
+          providers: [
+            fakePullRequestProvider("gitlab", {
+              getChangeRequest: ({ cwd, host }) =>
+                Effect.succeed({ ...detail, url: url(host), title: cwd, reviewRequestLogins: [] }),
+              getChangeRequestActivity: () => Effect.succeed(activity),
+            }),
+          ],
+        });
+        yield* setProjectIdentity("/workspace/app", identity("gitlab.com", repository));
+        yield* setProjectIdentity(
+          "/workspace/other",
+          identity("gitlab.example.com", "other/ui/app"),
+        );
+        const harness = yield* makeHarness({ project, pullRequests: service });
+        const named = { repository: repository.toUpperCase(), number: 42 };
+        const result = yield* harness.call("pull_request_read", {
+          ...named,
+          include: ["threads", "comments"],
+          includeResolved: true,
+        });
+        expect(result).toMatchObject({
+          host: "gitlab.com",
+          repository,
+          url: url("gitlab.com"),
+          title: "/workspace/app",
+        });
+        expect(result.conversation?.reviewThreads?.map((thread) => thread.id)).toEqual([
+          "open-thread",
+          "done-thread",
+        ]);
+
+        yield* setProjectIdentity("/workspace/other", identity("gitlab.example.com", repository));
+        const error = yield* harness.call("pull_request_read", named).pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: "PullRequestHostRequiredError" });
+        expect(error.message).toContain("url");
+        expect(
+          yield* harness.call("pull_request_read", { url: url("gitlab.example.com") }),
+        ).toMatchObject({
+          host: "gitlab.example.com",
+          repository,
+          number: 42,
+          title: "/workspace/other",
+        });
       }),
     );
 

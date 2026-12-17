@@ -490,9 +490,10 @@ const make = Effect.gen(function* () {
       | typeof PullRequestLinkFailedError
       | typeof PullRequestUnlinkFailedError
       | typeof PullRequestForgeError,
+    repository?: string,
   ) =>
     pullRequests
-      .addressedProject(thread.projectId)
+      .addressedProject(thread.projectId, repository)
       .pipe(Effect.mapError((cause) => new Failure({ cause })));
 
   // A multi-repository project's folder is usually not a repository itself, so the PR opens from
@@ -745,15 +746,31 @@ const make = Effect.gen(function* () {
   });
 
   /** The thread's checkout, its project, and the PR the input names (default: the branch's). */
-  const locate = Effect.fn("PullRequestsToolkit.locate")(function* (input: ThreadPullRequestInput) {
+  const locate = Effect.fn("PullRequestsToolkit.locate")(function* (
+    input: ThreadPullRequestInput & Pick<PullRequestTargetInput, "url">,
+    scope: "thread" | "workspace" = "thread",
+  ) {
     const thread = yield* requireThread(PullRequestForgeError, undefined);
-    const project = yield* projectOf(thread, PullRequestForgeError);
+    const links = threadPullRequestsOf(thread);
+    const numbered = input.url === undefined && input.number !== undefined;
+    const candidates = numbered
+      ? visibleThreadPullRequests(links).filter(
+          (link) =>
+            link.number === input.number &&
+            (input.repository === undefined ||
+              link.repository.toLowerCase() === input.repository.toLowerCase()),
+        )
+      : [];
+    const project = yield* projectOf(
+      thread,
+      PullRequestForgeError,
+      scope === "workspace" && numbered && candidates.length === 0 ? input.repository : undefined,
+    );
     if (project === undefined) {
       return yield* new PullRequestProjectNotFoundError({ repository: input.repository ?? "" });
     }
     // Status sync sets branchPullRequest later, so a PR this thread just opened counts too,
     // unless it is another branch's.
-    const links = threadPullRequestsOf(thread);
     const opened =
       thread.branchPullRequest === null || thread.branchPullRequest === undefined
         ? links.findLast(
@@ -763,11 +780,10 @@ const make = Effect.gen(function* () {
           )
         : undefined;
     const branchPullRequest = thread.branchPullRequest ?? opened ?? null;
-    const branchRepository =
-      project.repositoryIdentity == null
-        ? undefined
-        : (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined);
-    const targetRepository = input.repository ?? branchRepository;
+    const defaultRepository =
+      input.repository === undefined
+        ? sourceControlDefinitions.repositorySelector(project.repositoryIdentity)
+        : null;
     const projectHost =
       project.repositoryIdentity == null
         ? null
@@ -775,38 +791,28 @@ const make = Effect.gen(function* () {
             .changeRequestHost(project.repositoryIdentity, project.repositoryIdentity.provider)
             ?.toLowerCase();
     // A number names a PR on the project's own host when it has one; links only fill a missing host.
-    const matchedLinks =
-      input.number === undefined
-        ? []
-        : visibleThreadPullRequests(links).filter(
-            (link) =>
-              link.number === input.number &&
-              (projectHost == null || link.host.toLowerCase() === projectHost) &&
-              (targetRepository === undefined ||
-                link.repository.toLowerCase() === targetRepository.toLowerCase()),
-          );
+    const matchedLinks = candidates.filter(
+      (link) =>
+        (projectHost == null || link.host.toLowerCase() === projectHost) &&
+        (defaultRepository === null ||
+          link.repository.toLowerCase() === defaultRepository.toLowerCase()),
+    );
     // A known PR's own URL names its host, which a project without a recognised remote cannot.
-    const known =
-      input.number === undefined
-        ? branchPullRequest
-        : matchedLinks.length === 1
-          ? matchedLinks[0]
-          : undefined;
-    const named =
-      known != null
-        ? { url: known.url, repository: known.repository, number: known.number }
-        : input.number !== undefined
-          ? { number: input.number, repository: targetRepository }
-          : null;
-    if (named === null) return yield* new PullRequestBranchHasNoneError();
-    const target = yield* resolveTarget(named, project);
+    const useBranch = input.url === undefined && input.number === undefined;
+    const known = useBranch
+      ? branchPullRequest
+      : matchedLinks.length === 1
+        ? matchedLinks[0]
+        : undefined;
+    if (useBranch && !known) return yield* new PullRequestBranchHasNoneError();
+    const target = yield* resolveTarget(known ?? input, project);
     const ref: PullRequestRef = {
       projectId: project.id,
       host: target.host,
       repository: target.repository,
       number: target.number,
     };
-    if (input.number === undefined && opened !== undefined && opened.snapshot === null) {
+    if (useBranch && opened !== undefined && opened.snapshot === null) {
       // Not synced yet, so only the host knows which branch it was opened from.
       const summary = yield* pullRequests.summary(ref).pipe(Effect.mapError(forgeFailure));
       if (summary.headBranch !== thread.branch) return yield* new PullRequestBranchHasNoneError();
@@ -1301,7 +1307,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const cursor =
           input.cursor === undefined ? undefined : yield* readCursors.decode(input.cursor);
-        const { thread, project, target, ref } = yield* locate(input);
+        const { thread, project, target, ref } = yield* locate(input, "workspace");
         // A cursor continues the one section it came from, with that read's options.
         const sections: ReadonlyArray<PullRequestReadSection> =
           cursor === undefined
