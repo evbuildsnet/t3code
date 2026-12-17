@@ -161,26 +161,32 @@ describe("isAutoSettlementCandidate", () => {
 });
 
 describe("resolveAutoSettlementAt", () => {
-  it.each([null, "planning"])(
-    "settles on an agent-linked PR merge with thread branch %s and no branch PR",
-    (branch) => {
-      const thread = shell({
-        branch,
-        latestUserMessageAt: at(-6 * 60_000),
-        latestRunCompletedAt: at(-100),
-        pullRequests: [{ ...persistedLink("merged", at(-5 * 60_000)), source: "agent" }],
-      });
-      expect(
-        ThreadSettlementService.resolveAutoSettlementAt({
-          thread,
-          pullRequest: null,
-          nowMs: NOW_MS,
-          autoSettleAfterDays: null,
-          autoSettleOnMerge: true,
-        }),
-      ).toEqual(thread.latestRunCompletedAt);
-    },
-  );
+  it("keeps a planning thread active when the agent merges a PR from another checkout", () => {
+    const link = { ...persistedLink("merged", at(-5 * 60_000)), source: "agent" as const };
+    const thread = shell({
+      branch: "planning",
+      latestUserMessageAt: at(-6 * 60_000),
+      latestRunCompletedAt: at(-100),
+      pullRequests: [link],
+    });
+    const input = {
+      thread,
+      pullRequest: null,
+      nowMs: NOW_MS,
+      autoSettleAfterDays: 7,
+      autoSettleOnMerge: true,
+    };
+    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
+
+    // A checked-out fork can have a different local branch name.
+    const branchPullRequest = { ...link, projectId: thread.projectId };
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: { ...thread, branchPullRequest },
+      }),
+    ).toEqual(thread.latestRunCompletedAt);
+  });
 
   it("keeps threads with a PR from inactivity settlement only when asked", () => {
     const input = {
