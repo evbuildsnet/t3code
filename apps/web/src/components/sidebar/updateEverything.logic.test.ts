@@ -80,7 +80,39 @@ describe("resolveFleetTargetVersion", () => {
 });
 
 describe("collectServerUpdateTargets", () => {
-  it("never asks a remote host to install a private desktop build", () => {
+  it("targets every older fork service and desktop on the same patch without downgrading", () => {
+    const older = "0.1.17-fork.20261217.9";
+    const target = "0.1.17-fork.20261217.10";
+    const mac = (id: string, version: string, type: "boot-service" | "desktop-managed") => {
+      const entry = machine(id, version, type);
+      return {
+        ...entry,
+        serverConfig: {
+          ...entry.serverConfig!,
+          environment: {
+            ...entry.serverConfig!.environment,
+            platform: { os: "darwin", arch: "arm64" } as const,
+          },
+        },
+      };
+    };
+    const { targets } = collectServerUpdateTargets(
+      [
+        mac("worker", older, "boot-service"),
+        mac("desktop", older, "desktop-managed"),
+        mac("current", target, "boot-service"),
+        mac("ahead", "0.1.17-fork.20261217.11", "boot-service"),
+        mac("official", "0.1.16", "boot-service"),
+      ],
+      target,
+    );
+    expect(targets.map((t) => [t.serverLabel, t.targetVersion])).toEqual([
+      ["worker", target],
+      ["desktop", target],
+    ]);
+  });
+
+  it("never asks an official server to install a private desktop build", () => {
     const { targets } = collectServerUpdateTargets(
       [machine("service", "0.0.40", "boot-service")],
       "0.1.17-fork.20261217.3",

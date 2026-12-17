@@ -15,6 +15,7 @@ import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } fr
 
 import {
   CLI_RELEASE_CHECKSUMS_FILE,
+  isForkVersion,
   cliArchiveFileName,
   cliArchivePlatformKey,
   cliArchiveTarCommand,
@@ -25,6 +26,7 @@ import {
   parseChecksums,
 } from "@t3tools/shared/cliRelease";
 
+import { fetchForkArchive } from "@t3tools/shared/forkRelease";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 
@@ -471,17 +473,27 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
 const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(function* (
   input: PinnedRuntimeInstallInput,
   stagingDir: string,
-  archive: Uint8Array,
+  archive: Uint8Array | undefined,
 ) {
   const { fs, path } = input;
   const archivePath = path.join(stagingDir, PINNED_RUNTIME_ARCHIVE_FILE);
-  yield* fs
-    .writeFile(archivePath, archive)
-    .pipe(
-      Effect.mapError(
-        (cause) => new PinnedRuntimeInstallError({ step: "writing the t3 release archive", cause }),
-      ),
-    );
+  if (archive === undefined) {
+    const home = yield* HostProcess.HomeDirectory;
+    yield* Effect.tryPromise({
+      try: () => fetchForkArchive(home, input.version, "server", archivePath),
+      catch: (cause) =>
+        new PinnedRuntimeInstallError({ step: "fetching the private fork release", cause }),
+    });
+  } else {
+    yield* fs
+      .writeFile(archivePath, archive)
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new PinnedRuntimeInstallError({ step: "writing the t3 release archive", cause }),
+        ),
+      );
+  }
   input.onProgress?.({ stage: "extract" });
   const extractStep = "extracting the t3 release archive";
   // Strip the archive's stem directory so the executable lands at <versionDir>/t3.
@@ -629,7 +641,13 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   );
   // Downloads are buffered in memory and can take hours; staging only once they finish keeps a
   // staging directory's age a sign of abandonment for prunes in other processes.
-  const archive = yield* downloadArchive(input);
+  const privateBuild =
+    isForkVersion(input.version) &&
+    input.platform === "darwin" &&
+    input.arch === "arm64" &&
+    input.releaseBaseUrl === undefined &&
+    !input.requirePublishedRelease;
+  const archive = privateBuild ? undefined : yield* downloadArchive(input);
   const stagingDir = yield* fs
     .makeTempDirectory({
       directory: versionsDir,

@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
-import { checkLocalFork, swapLocalFork } from "./localForkUpdate.ts";
+import { checkLocalFork, stageLocalFork, swapLocalFork } from "./localForkUpdate.ts";
 import { AppImageUpdater, autoUpdater, DebUpdater, MacUpdater } from "electron-updater";
 
 type AutoUpdater = typeof autoUpdater;
@@ -203,6 +203,7 @@ export class ElectronUpdater extends Context.Service<
     readonly checkLocalFork: (
       bundle: string,
       current: string,
+      checkSource?: boolean,
     ) => Effect.Effect<string | null, ElectronUpdaterCheckForUpdatesError>;
     readonly installLocalFork: (
       active: string,
@@ -365,13 +366,19 @@ export const make = ElectronUpdater.of({
       catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel, cause }),
     }).pipe(Effect.asVoid);
   }),
-  checkLocalFork: Effect.fn("ElectronUpdater.checkLocalFork")(function* (bundle, current) {
-    const arch = yield* HostProcess.Architecture;
-    return yield* Effect.tryPromise({
-      try: () => checkLocalFork(bundle, current, arch),
-      catch: (cause) => new ElectronUpdaterCheckForUpdatesError({ channel: "fork", cause }),
-    });
-  }),
+  checkLocalFork: Effect.fn("ElectronUpdater.checkLocalFork")(
+    function* (bundle, current, checkSource) {
+      const arch = yield* HostProcess.Architecture;
+      const home = yield* HostProcess.HomeDirectory;
+      return yield* Effect.tryPromise({
+        try: () =>
+          checkSource
+            ? stageLocalFork(bundle, current, arch, home)
+            : checkLocalFork(bundle, current, arch),
+        catch: (cause) => new ElectronUpdaterCheckForUpdatesError({ channel: "fork", cause }),
+      });
+    },
+  ),
   installLocalFork: Effect.fn("ElectronUpdater.installLocalFork")(
     function* (active, staged, current, expected) {
       const arch = yield* HostProcess.Architecture;

@@ -11,7 +11,11 @@ import {
   type ServerConfig,
   type ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
-import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import {
+  cliReleaseChannelOf,
+  desktopUpdateChannelOf,
+  isForkVersion,
+} from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { getLocale, type M, mSource, msg, plural, part } from "gt-react";
@@ -92,6 +96,7 @@ export function resolveFleetTargetVersion(
   registryVersion: string | null,
 ): string {
   return registryVersion !== null &&
+    isForkVersion(registryVersion) === isForkVersion(appTarget) &&
     cliReleaseChannelOf(registryVersion) === cliReleaseChannelOf(appTarget) &&
     compareSemverVersions(registryVersion, appTarget) > 0
     ? registryVersion
@@ -111,11 +116,23 @@ export function collectServerUpdateTargets(
 } {
   const targets: ServerUpdateTarget[] = [];
   const skipped: SkippedMachine[] = [];
-  // Private Mac builds have no corresponding server release in the registry.
-  if (targetVersion.includes("-fork.")) return { targets, skipped };
+  const fork = isForkVersion(targetVersion);
   for (const machine of machines) {
     const config = machine.serverConfig;
     if (machine.hostedByThisApp) continue;
+    if (config && isForkVersion(config.environment.serverVersion) !== fork) continue;
+    if (
+      fork &&
+      config &&
+      (config.environment.platform.os !== "darwin" || config.environment.platform.arch !== "arm64")
+    ) {
+      skipped.push({
+        environmentId: machine.environmentId,
+        label: machine.label,
+        reason: resolve(msg("needs a manual update")),
+      });
+      continue;
+    }
     if (
       config !== null &&
       resolveVersionMismatch(config.environment.serverVersion, targetVersion) === null

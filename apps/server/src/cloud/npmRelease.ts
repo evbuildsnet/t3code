@@ -3,7 +3,10 @@ import {
   ServerNpmReleaseInput,
   type ServerNpmRelease,
 } from "@t3tools/contracts";
-import { npmReleaseDatabaseMigration } from "@t3tools/shared/cliRelease";
+import { latestForkVersion } from "@t3tools/shared/forkRelease";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import packageJson from "../../package.json" with { type: "json" };
+import { isForkVersion, npmReleaseDatabaseMigration } from "@t3tools/shared/cliRelease";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
@@ -79,6 +82,16 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
     capacity: 32,
     timeToLive: Duration.minutes(1),
     lookup: Effect.fn("NpmRelease.lookup")(function* (spec: string) {
+      if (spec === "fork") {
+        if (!isForkVersion(packageJson.version)) return null;
+        const home = yield* HostProcess.HomeDirectory;
+        const version = yield* Effect.tryPromise({
+          try: () => latestForkVersion(home),
+          catch: () =>
+            new ServerNpmReleaseError({ reason: "Could not check the private fork release." }),
+        });
+        return version ? { version } : null;
+      }
       // Without npm there is no configured registry to honor, so use the public one.
       const npmPath = yield* resolveCommandPath("npm");
       if (npmPath === null) return yield* lookupPublic(spec);

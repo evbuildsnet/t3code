@@ -1945,6 +1945,7 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
   repoRoot: string,
   appVersion: string,
   verbose: boolean,
+  buildForkServer = false,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1975,6 +1976,16 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
           }),
           { label: "vp run build:desktop", verbose },
         ).pipe(Effect.scoped);
+        if (buildForkServer) {
+          yield* runCommand(
+            ChildProcess.make("node", ["apps/server/scripts/cli.ts", "build-exe"], {
+              cwd: repoRoot,
+              env: { VP_NODE_VERSION: rootPackageJson.engines.node },
+              extendEnv: true,
+            }),
+            { label: "build fork server executable", verbose },
+          ).pipe(Effect.scoped);
+        }
       }),
     (originals, exit) =>
       Effect.gen(function* () {
@@ -4475,7 +4486,8 @@ const buildLocalFork = Effect.fn("buildLocalFork")(function* (options: ResolvedB
   const day = DateTime.formatIsoDate(now).replaceAll("-", "");
   const version = `0.1.17-fork.${day}.${Math.floor(DateTime.toEpochMillis(now) / 1000)}`;
   const outputDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-local-fork-" });
-  yield* buildDesktopArtifactUnlocked({ ...options, version, outputDir, skipBuild: false });
+  yield* buildDesktopBundlesUnlocked(yield* RepoRoot, version, options.verbose, true);
+  yield* buildDesktopArtifactUnlocked({ ...options, version, outputDir, skipBuild: true });
   const app = "T3 Code (Fork).app";
   const bundle = path.join(outputDir, "mac-arm64", app);
   for (const args of [
@@ -4487,10 +4499,68 @@ const buildLocalFork = Effect.fn("buildLocalFork")(function* (options: ResolvedB
       verbose: options.verbose,
     });
   }
-  const directory = path.join(
-    yield* HostProcess.HomeDirectory,
-    "Library/Application Support/T3 Code (Fork)/Updates",
+  const home = yield* HostProcess.HomeDirectory;
+  const releases = path.join(home, ".t3/fork-releases");
+  const artifacts = path.join(outputDir, "release");
+  const monitor = path.join(outputDir, "monitor");
+  yield* fs.makeDirectory(monitor);
+  yield* fs.copy(
+    path.join(bundle, "Contents/Resources/resource-monitor"),
+    path.join(monitor, "darwin-arm64"),
   );
+  yield* runCommand(
+    ChildProcess.make(
+      "node",
+      [
+        "scripts/build-cli-archive.ts",
+        "--platform",
+        "mac",
+        "--arch",
+        "arm64",
+        "--version",
+        version,
+        "--resource-monitor-dir",
+        monitor,
+        "--output-dir",
+        artifacts,
+      ],
+      { cwd: yield* RepoRoot },
+    ),
+    { label: "package fork server", verbose: options.verbose },
+  );
+  const archive = path.join(artifacts, `t3-${version}-darwin-arm64.tar.gz`);
+  yield* runCommand(
+    ChildProcess.make(
+      "node",
+      ["scripts/smoke-cli-archive.ts", "--archive", archive, "--expect-version", version],
+      { cwd: yield* RepoRoot },
+    ),
+    { label: "verify fork server", verbose: options.verbose },
+  );
+  yield* fs.rename(archive, path.join(artifacts, "server.tar.gz"));
+  yield* runCommand(
+    ChildProcess.make("/usr/bin/tar", [
+      "-czf",
+      path.join(artifacts, "desktop.tar.gz"),
+      "-C",
+      path.dirname(bundle),
+      app,
+    ]),
+    { label: "package fork desktop", verbose: options.verbose },
+  );
+  for (const kind of ["desktop", "server"]) {
+    const file = path.join(artifacts, kind + ".tar.gz");
+    const hash = NodeCrypto.createHash("sha256");
+    yield* fs
+      .stream(file)
+      .pipe(Stream.runForEach((chunk) => Effect.sync(() => hash.update(chunk))));
+    yield* fs.writeFileString(file + ".sha256", hash.digest("hex"));
+  }
+  yield* fs.makeDirectory(releases, { recursive: true, mode: 0o700 });
+  yield* fs.rename(artifacts, path.join(releases, version));
+  yield* fs.writeFileString(path.join(outputDir, "latest"), version);
+  yield* fs.rename(path.join(outputDir, "latest"), path.join(releases, "latest"));
+  const directory = path.join(home, "Library/Application Support/T3 Code (Fork)/Updates");
   yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
   const ready = path.join(directory, app);
   if (yield* fs.exists(ready)) yield* fs.rename(ready, path.join(outputDir, "previous.app"));

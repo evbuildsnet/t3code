@@ -655,7 +655,11 @@ export const make = Effect.gen(function* () {
     allowDowngrade: boolean,
   ) {
     if (fork) {
-      const version = yield* electronUpdater.checkLocalFork(fork.staged, environment.appVersion);
+      const version = yield* electronUpdater.checkLocalFork(
+        fork.staged,
+        environment.appVersion,
+        true,
+      );
       const checkedAt = yield* currentIsoTimestamp;
       const state = yield* Ref.get(updateStateRef);
       const empty = reduceDesktopUpdateStateOnNoUpdate(

@@ -24,9 +24,11 @@ import { HttpClient } from "effect/http";
 import {
   CLI_RELEASE_BASE_URL_ENV,
   cliReleaseChannelOf,
+  isForkVersion,
   crossesReleaseTrack,
 } from "@t3tools/shared/cliRelease";
 
+import { latestForkVersion } from "@t3tools/shared/forkRelease";
 import packageJson from "../../package.json" with { type: "json" };
 import { resolveMirrorVersion, resolveNewestVersion } from "../cli/update.ts";
 import * as ServerConfig from "../config.ts";
@@ -312,12 +314,20 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     channel !== "preview" &&
     managedUpdateRefusal(policy.document, channel) === undefined
   ) {
+    const home = yield* HostProcess.HomeDirectory;
+    const privateBuild = isForkVersion(packageJson.version) && releaseBaseUrl === undefined;
     let staged: string | undefined;
     const stageLatest = Effect.fn("cloud.server_self_update.stage_latest")(function* () {
       if (yield* Ref.get(installing)) return;
-      const targetVersion = yield* mirror === undefined
-        ? resolveNewestVersion(channel)
-        : resolveMirrorVersion(mirror, channel);
+      const targetVersion = yield* privateBuild
+        ? Effect.tryPromise({
+            try: () => latestForkVersion(home),
+            catch: (cause) => failWith("Could not read the private fork release.", cause),
+          })
+        : mirror === undefined
+          ? resolveNewestVersion(channel)
+          : resolveMirrorVersion(mirror, channel);
+      if (targetVersion === null) return;
       if (
         !isExactServiceVersion(targetVersion) ||
         compareExactServiceVersions(targetVersion, staged ?? packageJson.version) <= 0

@@ -520,6 +520,23 @@ T3_RUNTIME_DIR="$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION"
 t3_runtime_ready() {
   [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]
 }
+# A private release may not have reached this Mac yet. Its running fork can
+# provide the SSH helpers needed to connect and request the update.
+case "$T3_ARCHIVE_VERSION" in
+  *-fork.*)
+    if ! t3_runtime_ready && [ -f "$HOME/.t3/userdata/server-runtime.json" ]; then
+      T3_ACTIVE="$(/usr/bin/plutil -extract serverVersion raw "$HOME/.t3/userdata/server-runtime.json" 2>/dev/null || true)"
+      case "$T3_ACTIVE" in
+        *[!0-9.fork-]*) ;;
+        *-fork.*)
+          for T3_HELPER in "$HOME/.t3/runtime/versions/$T3_ACTIVE/t3" "$HOME/.t3/bin/t3"; do
+            if [ -x "$T3_HELPER" ] && [ "$("$T3_HELPER" --version 2>/dev/null)" = "t3 v$T3_ACTIVE" ]; then
+              exec "$T3_HELPER" "$@"
+            fi
+          done ;;
+      esac
+    fi ;;
+esac
 if ! t3_runtime_ready; then
   mkdir -p "$HOME/.t3/runtime/versions"
   T3_LOCK="$HOME/.t3/runtime/versions/.$T3_ARCHIVE_VERSION.install.lock"

@@ -71,6 +71,42 @@ const extractingRunner = (fs: FileSystem.FileSystem, path: Path.Path, commands: 
   });
 
 it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
+  it.effect(
+    "verifies a private Mac release before extracting it and never requests it from GitHub",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-private-release-" });
+        const version = "0.1.17-fork.20261217.42";
+        const directory = path.join(home, ".t3/fork-releases", version);
+        yield* fs.makeDirectory(directory, { recursive: true });
+        const file = path.join(directory, "server.tar.gz");
+        yield* fs.writeFile(file, archiveBytes);
+        yield* fs.writeFileString(file + ".sha256", "0".repeat(64));
+        const requests: string[] = [];
+        const commands: string[] = [];
+        const install = ensurePinnedRuntimeInstalled({
+          baseDir: path.join(home, ".t3"),
+          version,
+          fs,
+          path,
+          platform: "darwin",
+          arch: "arm64",
+          httpClient: releaseHttpClient("", requests),
+          runner: extractingRunner(fs, path, commands),
+          validate: () => Effect.void,
+        }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+        assert.equal((yield* Effect.flip(install))._tag, "PinnedRuntimeInstallError");
+        assert.deepEqual(commands, []);
+        yield* fs.writeFileString(file + ".sha256", yield* archiveHex(archiveBytes));
+        const runtime = yield* install;
+        assert.equal((yield* fs.readFileString(runtime.sentinelPath)).trim(), version);
+        assert.deepEqual(commands, ["tar"]);
+        assert.deepEqual(requests, []);
+      }),
+  );
+
   it.effect("installs the verified release archive as the runtime executable", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
