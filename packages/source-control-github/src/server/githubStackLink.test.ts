@@ -23,6 +23,7 @@ const signedIn = Layer.mergeAll(
           fingerprint: "fp",
         }),
       saved: () => Effect.succeedNone,
+      accountFor: () => Effect.undefined,
       fingerprint: () => Effect.succeed("fp"),
       invalidate: () => Effect.void,
     }),

@@ -931,6 +931,7 @@ export const make = Effect.gen(function* () {
     ),
     getChangeRequestSummary: inRepository(provider.getChangeRequestSummary),
     getChangeRequestStack: inRepository(provider.getChangeRequestStack),
+    linkChangeRequestStack: inRepository(provider.linkChangeRequestStack),
     getChangeRequestWatchFingerprint: inRepository(provider.getChangeRequestWatchFingerprint),
     getChangeRequestPreview: inRepository(provider.getChangeRequestPreview),
     getChangeRequestChecks: inRepository(provider.getChangeRequestChecks),
